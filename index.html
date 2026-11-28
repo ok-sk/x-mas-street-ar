@@ -1,0 +1,1404 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Christmas Townscape WebAR Filter</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    body, html {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #050814;
+      font-family: 'Noto Sans JP', 'Inter', sans-serif;
+    }
+    #ar-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      touch-action: none;
+    }
+    /* カスタムレンジスライダー */
+    input[type=range] {
+      -webkit-appearance: none;
+      background: transparent;
+    }
+    input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      height: 18px;
+      width: 18px;
+      border-radius: 50%;
+      background: #fbbf24;
+      box-shadow: 0 0 10px rgba(251, 191, 36, 0.8);
+      cursor: pointer;
+      margin-top: -6px;
+    }
+    input[type=range]::-webkit-slider-runnable-track {
+      width: 100%;
+      height: 6px;
+      cursor: pointer;
+      background: rgba(255, 255, 255, 0.25);
+      border-radius: 999px;
+    }
+    .glass-panel {
+      background: rgba(12, 18, 36, 0.65);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    @keyframes flashAnim {
+      0% { opacity: 0.9; }
+      100% { opacity: 0; }
+    }
+    .shutter-flash {
+      animation: flashAnim 0.45s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="relative text-white">
+
+  <!-- カメラ映像取得用の非表示video要素 -->
+  <video id="camera-video" playsinline autoplay muted class="hidden"></video>
+
+  <!-- メインAR描画キャンバス -->
+  <canvas id="ar-canvas"></canvas>
+
+  <!-- シャッターフラッシュ演出 -->
+  <div id="flash-overlay" class="pointer-events-none fixed inset-0 bg-white opacity-0 z-40"></div>
+
+  <!-- トースト通知（alert代替） -->
+  <div id="toast-msg" class="pointer-events-none fixed top-20 left-1/2 -translate-x-1/2 z-50 glass-panel px-4 py-2 rounded-full text-xs sm:text-sm font-medium text-amber-200 shadow-lg opacity-0 transition-opacity duration-300 whitespace-nowrap">
+    メッセージ
+  </div>
+
+  <!-- 上部ステータス＆モード切替バー -->
+  <header class="fixed top-0 inset-x-0 z-30 p-3 sm:p-4 flex items-center justify-between pointer-events-none">
+    <div class="glass-panel px-3.5 py-2 rounded-2xl flex items-center gap-2.5 pointer-events-auto shadow-lg">
+      <span id="status-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+      <div>
+        <h1 class="text-xs sm:text-sm font-bold tracking-wide text-amber-100 leading-tight">クリスマス街並み AR</h1>
+        <p id="mode-label" class="text-[10px] text-slate-300 leading-tight">デモ街並みモード</p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2 pointer-events-auto">
+      <!-- カメラ / デモ切替ボタン -->
+      <button id="toggle-source-btn" class="glass-panel hover:bg-white/15 active:scale-95 transition px-3 py-2 rounded-2xl text-xs font-medium flex items-center gap-1.5 shadow-lg">
+        <svg class="w-4 h-4 text-amber-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/>
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/>
+        </svg>
+        <span id="toggle-source-text">カメラ起動</span>
+      </button>
+
+      <!-- 調整パネル開閉ボタン -->
+      <button id="toggle-panel-btn" class="glass-panel hover:bg-white/15 active:scale-95 transition p-2.5 rounded-2xl shadow-lg" aria-label="設定">
+        <svg class="w-5 h-5 text-amber-200" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- 操作ヒントバッジ -->
+  <div id="gesture-hint" class="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-20 text-[11px] text-white/75 bg-black/35 px-3 py-1 rounded-full backdrop-blur-sm transition-opacity duration-500">
+    ドラッグでツリー位置・地平線を微調整
+  </div>
+
+  <!-- 下部コントロール＆シャッターUI -->
+  <footer class="fixed bottom-0 inset-x-0 z-30 p-3 sm:p-5 flex flex-col items-center gap-3 pointer-events-none">
+    
+    <!-- 折りたたみ可能な調整パネル -->
+    <div id="control-panel" class="glass-panel w-full max-w-md rounded-3xl p-4 pointer-events-auto shadow-2xl transition-all duration-300 space-y-3">
+      <div class="grid grid-cols-2 gap-3">
+        <!-- イルミネーション輝度 -->
+        <div>
+          <div class="flex justify-between text-[11px] text-slate-200 mb-1">
+            <span>✨ イルミの輝き</span>
+            <span id="val-illum" class="text-amber-300 font-semibold">85%</span>
+          </div>
+          <input id="slider-illum" type="range" min="20" max="150" value="85" class="w-full">
+        </div>
+
+        <!-- イルミネーション点灯スピード -->
+        <div>
+          <div class="flex justify-between text-[11px] text-slate-200 mb-1">
+            <span>⚡ 点灯スピード</span>
+            <span id="val-speed" class="text-amber-300 font-semibold">1.0x</span>
+          </div>
+          <input id="slider-speed" type="range" min="15" max="400" value="100" class="w-full">
+        </div>
+
+        <!-- ツリー・置物の大きさ -->
+        <div>
+          <div class="flex justify-between text-[11px] text-slate-200 mb-1">
+            <span>🎄 ツリー＆置物サイズ</span>
+            <span id="val-scale" class="text-emerald-300 font-semibold">100%</span>
+          </div>
+          <input id="slider-scale" type="range" min="55" max="150" value="100" class="w-full">
+        </div>
+
+        <!-- 夜空の深さ -->
+        <div>
+          <div class="flex justify-between text-[11px] text-slate-200 mb-1">
+            <span>🌌 夜空・星空の濃さ</span>
+            <span id="val-sky" class="text-indigo-300 font-semibold">80%</span>
+          </div>
+          <input id="slider-sky" type="range" min="20" max="100" value="80" class="w-full">
+        </div>
+      </div>
+
+      <!-- 雪の降る量スライダー -->
+      <div>
+        <div class="flex justify-between text-[11px] text-slate-200 mb-1">
+          <span>❄️ 雪の量</span>
+          <span id="val-snow" class="text-sky-300 font-semibold">50%</span>
+        </div>
+        <input id="slider-snow" type="range" min="0" max="100" value="50" class="w-full">
+      </div>
+
+      <!-- クイックリセット -->
+      <div class="flex justify-between items-center pt-1 border-t border-white/10 text-[11px] text-slate-300">
+        <button id="toggle-objects-btn" class="px-2.5 py-1 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200 font-medium active:scale-95 transition">
+          🎄 ツリー・置物: ON
+        </button>
+        <button id="reset-pos-btn" class="text-amber-300 hover:underline px-2 py-0.5 rounded">位置リセット</button>
+      </div>
+    </div>
+
+    <!-- シャッターボタンエリア -->
+    <div class="flex items-center justify-center gap-6 pointer-events-auto pb-1">
+      <button id="shutter-btn" class="group relative w-16 h-16 sm:w-18 sm:h-18 rounded-full flex items-center justify-center bg-white/20 p-1.5 backdrop-blur-md border-2 border-white/80 shadow-[0_0_25px_rgba(251,191,36,0.45)] active:scale-90 transition" aria-label="写真を撮影">
+        <span class="w-full h-full rounded-full bg-gradient-to-tr from-amber-300 via-white to-amber-100 group-hover:scale-95 transition block"></span>
+      </button>
+    </div>
+  </footer>
+
+  <!-- 撮影プレビューモーダル -->
+  <div id="photo-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex flex-col items-center justify-center p-4">
+    <div class="glass-panel max-w-md w-full rounded-3xl p-4 flex flex-col items-center gap-4 shadow-2xl">
+      <div class="w-full flex justify-between items-center">
+        <span class="text-sm font-bold text-amber-200">🎄 撮影完了</span>
+        <button id="close-modal-btn" class="text-slate-300 hover:text-white p-1 rounded-full">✕</button>
+      </div>
+      <img id="captured-img" alt="撮影されたARクリスマス写真" class="w-full max-h-[62vh] object-contain rounded-2xl border border-white/20 shadow-lg">
+      <div class="flex w-full gap-3">
+        <button id="retake-btn" class="flex-1 py-3 rounded-2xl bg-white/10 hover:bg-white/20 text-sm font-medium transition">撮り直す</button>
+        <a id="download-link" download="christmas_town_ar.png" class="flex-1 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-rose-500 hover:opacity-95 text-center text-sm font-bold text-white shadow-lg transition">画像を保存</a>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * クリスマス街並み WebAR フィルター
+     * ------------------------------------------------------------
+     * 1. カメラ映像 (WebRTC getUserMedia) または リアルな街並みデモシーンを取得
+     * 2. リアルタイム画像解析バッファ(低解像度オフスクリーンCanvas)にて：
+     *    - 上部空領域の夜空化・星空合成
+     *    - Sobelエッジ検出による家・建物の輪郭抽出＆カラフル点滅イルミネーション化（人物領域を除外）
+     *    - 緑色系統（植栽・街路樹）の検出＆暖色イルミネーション点灯（人物領域を除外）
+     * 3. 遠近感（パース）に合わせた高精細ベクターARオブジェクト描画：
+     *    - 道路中央の大きなクリスマスツリー（オーナメント・星・点滅ライト）
+     *    - 道路両端のサンタクロースとトナカイの輝く置物（遠近配置・暖色ハロー）
+     */
+
+    // DOM要素の取得
+    const canvas = document.getElementById('ar-canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const video = document.getElementById('camera-video');
+
+    const toggleSourceBtn = document.getElementById('toggle-source-btn');
+    const toggleSourceText = document.getElementById('toggle-source-text');
+    const modeLabel = document.getElementById('mode-label');
+    const statusDot = document.getElementById('status-dot');
+    const togglePanelBtn = document.getElementById('toggle-panel-btn');
+    const controlPanel = document.getElementById('control-panel');
+    const shutterBtn = document.getElementById('shutter-btn');
+    const flashOverlay = document.getElementById('flash-overlay');
+    const photoModal = document.getElementById('photo-modal');
+    const capturedImg = document.getElementById('captured-img');
+    const downloadLink = document.getElementById('download-link');
+    const closeModalBtn = document.getElementById('close-modal-btn');
+    const retakeBtn = document.getElementById('retake-btn');
+    const toggleObjectsBtn = document.getElementById('toggle-objects-btn');
+    const resetPosBtn = document.getElementById('reset-pos-btn');
+    const toastMsg = document.getElementById('toast-msg');
+
+    // スライダー要素
+    const sliderIllum = document.getElementById('slider-illum');
+    const sliderSpeed = document.getElementById('slider-speed');
+    const sliderScale = document.getElementById('slider-scale');
+    const sliderSky = document.getElementById('slider-sky');
+    const sliderSnow = document.getElementById('slider-snow');
+
+    // アプリケーション状態管理
+    const state = {
+      useCamera: false,
+      cameraStream: null,
+      showObjects: true,
+      illumIntensity: 0.85,
+      illumSpeed: 1.0,
+      objectScale: 1.0,
+      skyDarkness: 0.80,
+      snowAmount: 0.50,
+      horizonRatio: 0.44, // 地平線の高さ比率 (0.0 ~ 1.0)
+      treeOffsetX: 0,     // ユーザーのドラッグによるツリーX位置オフセット
+      treeOffsetY: 0,     // ユーザーのドラッグによるツリーY位置オフセット
+      panelOpen: true
+    };
+
+    // オフスクリーン解析用Canvas（高速処理のため縮小解像度でエッジ・色検出）
+    const procCanvas = document.createElement('canvas');
+    const procCtx = procCanvas.getContext('2d', { willReadFrequently: true });
+    const PROC_WIDTH = 220;
+    let PROC_HEIGHT = 380;
+
+    // イルミネーション発光ポイントキャッシュ
+    let buildingLights = [];
+    let treeFoliageLights = [];
+    let lastAnalysisTime = 0;
+
+    // 星空パーティクル
+    const stars = Array.from({ length: 140 }, () => ({
+      x: Math.random(),
+      y: Math.random() * 0.46,
+      size: Math.random() * 1.8 + 0.5,
+      twinkleSpeed: Math.random() * 2.5 + 1.0,
+      phase: Math.random() * Math.PI * 2,
+      color: Math.random() > 0.25 ? '#ffffff' : '#fde68a'
+    }));
+
+    // 雪パーティクル
+    const MAX_SNOWFLAKES = 260;
+    const snowflakes = Array.from({ length: MAX_SNOWFLAKES }, () => ({
+      x: Math.random(),
+      y: Math.random(),
+      radius: Math.random() * 2.6 + 1.1,
+      speedY: Math.random() * 0.08 + 0.05,
+      swayAmp: Math.random() * 18 + 6,
+      swaySpeed: Math.random() * 2.0 + 1.0,
+      phase: Math.random() * Math.PI * 2,
+      alpha: Math.random() * 0.45 + 0.45
+    }));
+
+    // カラフルな建物イルミネーションのカラーパレット
+    const HOUSE_LIGHT_COLORS = [
+      { r: 255, g: 65,  b: 85  }, // ルビーレッド
+      { r: 45,  g: 235, b: 130 }, // エメラルドグリーン
+      { r: 65,  g: 175, b: 255 }, // サファイアブルー
+      { r: 255, g: 210, b: 70  }, // シャンパンゴールド
+      { r: 245, g: 100, b: 235 }, // マゼンタピンク
+      { r: 255, g: 135, b: 45  }  // ウォームオレンジ
+    ];
+
+    /**
+     * トースト通知を表示
+     */
+    let toastTimer = null;
+    function showToast(text) {
+      toastMsg.textContent = text;
+      toastMsg.classList.remove('opacity-0');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toastMsg.classList.add('opacity-0');
+      }, 2800);
+    }
+
+    /**
+     * キャンバスリサイズ処理（レスポンシブ対応）
+     */
+    function resizeCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = window.innerWidth * dpr;
+      canvas.height = window.innerHeight * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const aspect = window.innerHeight / Math.max(window.innerWidth, 1);
+      PROC_HEIGHT = Math.max(160, Math.round(PROC_WIDTH * aspect));
+      procCanvas.width = PROC_WIDTH;
+      procCanvas.height = PROC_HEIGHT;
+    }
+
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    /**
+     * WebRTC アウトカメラの起動・停止
+     */
+    async function startCamera() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast('このブラウザではカメラAPIが利用できないためデモ背景を表示します');
+        stopCamera();
+        return;
+      }
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          },
+          audio: false
+        });
+        video.srcObject = stream;
+        await video.play();
+        state.cameraStream = stream;
+        state.useCamera = true;
+        updateSourceUI();
+        showToast('アウトカメラに接続しました');
+      } catch (err) {
+        console.warn('Camera fallback to demo mode:', err);
+        stopCamera();
+        showToast('カメラ許可がないためデモ街並みで動作します');
+      }
+    }
+
+    function stopCamera() {
+      if (state.cameraStream) {
+        state.cameraStream.getTracks().forEach(t => t.stop());
+        state.cameraStream = null;
+      }
+      state.useCamera = false;
+      updateSourceUI();
+    }
+
+    function updateSourceUI() {
+      if (state.useCamera) {
+        modeLabel.textContent = 'アウトカメラ AR 稼働中';
+        toggleSourceText.textContent = 'デモ背景へ';
+        statusDot.classList.remove('bg-amber-400');
+        statusDot.classList.add('bg-emerald-400');
+      } else {
+        modeLabel.textContent = 'デモ街並みモード';
+        toggleSourceText.textContent = 'カメラ起動';
+        statusDot.classList.remove('bg-emerald-400');
+        statusDot.classList.add('bg-amber-400');
+      }
+    }
+
+    // 起動時に自動カメラ接続を試み、非対応・拒否時は自然にデモ街並みへフォールバック
+    startCamera();
+
+    toggleSourceBtn.addEventListener('click', () => {
+      if (state.useCamera) {
+        stopCamera();
+        showToast('デモ街並み背景に切り替えました');
+      } else {
+        startCamera();
+      }
+    });
+
+    /**
+     * デモモード用のリアルな住宅街・道路・街路樹シーンの描画
+     * （カメラ未使用時でもエッジ検出・緑色検出・AR合成が美しく機能するベース風景）
+     */
+    function drawDemoStreetBackground(w, h) {
+      const horizonY = h * state.horizonRatio;
+
+      // 1. 夕暮れ〜薄暗がり空ベース
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
+      skyGrad.addColorStop(0, '#1e293b');
+      skyGrad.addColorStop(1, '#475569');
+      ctx.fillStyle = skyGrad;
+      ctx.fillRect(0, 0, w, horizonY);
+
+      // 2. 遠景の山並み・街のシルエット
+      ctx.fillStyle = '#334155';
+      ctx.beginPath();
+      ctx.moveTo(0, horizonY);
+      ctx.lineTo(0, horizonY - h * 0.05);
+      ctx.lineTo(w * 0.25, horizonY - h * 0.09);
+      ctx.lineTo(w * 0.55, horizonY - h * 0.04);
+      ctx.lineTo(w * 0.82, horizonY - h * 0.08);
+      ctx.lineTo(w, horizonY - h * 0.04);
+      ctx.lineTo(w, horizonY);
+      ctx.closePath();
+      ctx.fill();
+
+      // 3. 道路（パースペクティブ）
+      const roadGrad = ctx.createLinearGradient(0, horizonY, 0, h);
+      roadGrad.addColorStop(0, '#3f4756');
+      roadGrad.addColorStop(1, '#262b36');
+      ctx.fillStyle = roadGrad;
+      ctx.fillRect(0, horizonY, w, h - horizonY);
+
+      // 歩道と車道の境界縁石
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.42, horizonY);
+      ctx.lineTo(w * 0.04, h);
+      ctx.moveTo(w * 0.58, horizonY);
+      ctx.lineTo(w * 0.96, h);
+      ctx.stroke();
+
+      // 4. 左右の家々（屋根・壁・窓のエッジがはっきりした建築物）
+      const drawHouse = (x, y, bw, bh, roofH, wallColor, roofColor) => {
+        // 壁面
+        ctx.fillStyle = wallColor;
+        ctx.fillRect(x, y, bw, bh);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x, y, bw, bh);
+
+        // 三角屋根
+        ctx.fillStyle = roofColor;
+        ctx.beginPath();
+        ctx.moveTo(x - bw * 0.06, y);
+        ctx.lineTo(x + bw * 0.5, y - roofH);
+        ctx.lineTo(x + bw * 1.06, y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // 温かい室内の窓明かり
+        const winW = bw * 0.24;
+        const winH = bh * 0.24;
+        ctx.fillStyle = 'rgba(253, 224, 130, 0.75)';
+        ctx.fillRect(x + bw * 0.16, y + bh * 0.2, winW, winH);
+        ctx.fillRect(x + bw * 0.60, y + bh * 0.2, winW, winH);
+        ctx.fillRect(x + bw * 0.16, y + bh * 0.58, winW, winH);
+      };
+
+      // 左側の家並み（奥から手前へ）
+      drawHouse(w * 0.24, horizonY - h * 0.08, w * 0.14, h * 0.11, h * 0.045, '#475569', '#1e293b');
+      drawHouse(w * 0.02, horizonY - h * 0.14, w * 0.23, h * 0.20, h * 0.075, '#52525b', '#27272a');
+
+      // 右側の家並み（奥から手前へ）
+      drawHouse(w * 0.62, horizonY - h * 0.08, w * 0.14, h * 0.11, h * 0.045, '#475569', '#1e293b');
+      drawHouse(w * 0.75, horizonY - h * 0.15, w * 0.24, h * 0.21, h * 0.08, '#57534e', '#292524');
+
+      // 5. 街路樹・庭木（緑色検出アルゴリズムが反応する自然な樹木）
+      const drawFoliageTree = (cx, cy, radius) => {
+        // 幹
+        ctx.fillStyle = '#3e2723';
+        ctx.fillRect(cx - radius * 0.12, cy, radius * 0.24, radius * 0.9);
+        // 葉の塊（深いグリーン）
+        const clusters = [
+          { dx: 0, dy: -radius * 0.2, r: radius * 0.75, c: '#1b4d3e' },
+          { dx: -radius * 0.45, dy: radius * 0.1, r: radius * 0.58, c: '#235d3a' },
+          { dx: radius * 0.45, dy: radius * 0.1, r: radius * 0.58, c: '#1e5631' },
+          { dx: 0, dy: -radius * 0.55, r: radius * 0.55, c: '#2a6f42' }
+        ];
+        clusters.forEach(cl => {
+          ctx.fillStyle = cl.c;
+          ctx.beginPath();
+          ctx.arc(cx + cl.dx, cy + cl.dy, cl.r, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      };
+
+      drawFoliageTree(w * 0.34, horizonY + h * 0.01, Math.min(w, h) * 0.065);
+      drawFoliageTree(w * 0.14, horizonY + h * 0.06, Math.min(w, h) * 0.095);
+      drawFoliageTree(w * 0.66, horizonY + h * 0.01, Math.min(w, h) * 0.065);
+      drawFoliageTree(w * 0.86, horizonY + h * 0.06, Math.min(w, h) * 0.095);
+    }
+
+    /**
+     * 肌色・人物領域判定（人にイルミネーションを重ねないためのマスク判定）
+     */
+    function isSkinTonePixel(r, g, b) {
+      const maxC = Math.max(r, g, b);
+      const minC = Math.min(r, g, b);
+      return (
+        r > 60 && g > 35 && b > 20 &&
+        r > g && r > b &&
+        (r - g) > 10 && (r - b) > 15 &&
+        (maxC - minC) > 15 &&
+        !(r > 200 && g > 190 && b > 180)
+      );
+    }
+
+    /**
+     * リアルタイム画像解析：
+     * 現在のフレームから「建物の輪郭エッジ」と「木々の緑色領域」を抽出し、人物領域を除外
+     */
+    function analyzeSceneFeatures(now) {
+      // パフォーマンス最適化のため約120msごとに再サンプリング
+      if (now - lastAnalysisTime < 120 && buildingLights.length > 0) return;
+      lastAnalysisTime = now;
+
+      // 現在のキャンバス映像を縮小バッファに転写
+      procCtx.drawImage(canvas, 0, 0, PROC_WIDTH, PROC_HEIGHT);
+      const imgData = procCtx.getImageData(0, 0, PROC_WIDTH, PROC_HEIGHT);
+      const data = imgData.data;
+
+      // グレースケール輝度配列と肌色マスク配列の作成
+      const gray = new Float32Array(PROC_WIDTH * PROC_HEIGHT);
+      const skinMask = new Uint8Array(PROC_WIDTH * PROC_HEIGHT);
+      for (let i = 0; i < PROC_WIDTH * PROC_HEIGHT; i++) {
+        const idx = i * 4;
+        const r = data[idx];
+        const g = data[idx + 1];
+        const b = data[idx + 2];
+        gray[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+        if (isSkinTonePixel(r, g, b)) {
+          skinMask[i] = 1;
+        }
+      }
+
+      // 肌色領域の周辺（顔・首・腕・服付近）を膨張させて人物保護マスクを作成
+      const personMask = new Uint8Array(PROC_WIDTH * PROC_HEIGHT);
+      const dilateR = 4;
+      for (let y = 0; y < PROC_HEIGHT; y++) {
+        for (let x = 0; x < PROC_WIDTH; x++) {
+          if (skinMask[y * PROC_WIDTH + x]) {
+            for (let dy = -dilateR; dy <= dilateR; dy++) {
+              const ny = y + dy;
+              if (ny < 0 || ny >= PROC_HEIGHT) continue;
+              for (let dx = -dilateR; dx <= dilateR; dx++) {
+                const nx = x + dx;
+                if (nx < 0 || nx >= PROC_WIDTH) continue;
+                personMask[ny * PROC_WIDTH + nx] = 1;
+              }
+            }
+          }
+        }
+      }
+
+      const newBuildingLights = [];
+      const newTreeLights = [];
+
+      const skyLimitY = Math.floor(PROC_HEIGHT * (state.horizonRatio - 0.24));
+      const groundLimitY = Math.floor(PROC_HEIGHT * (state.horizonRatio + 0.22));
+
+      // グリッド間隔でスキャン（中景の建物・木々ゾーン）
+      const step = 4;
+      for (let y = Math.max(4, skyLimitY); y < Math.min(PROC_HEIGHT - 4, groundLimitY); y += step) {
+        for (let x = 4; x < PROC_WIDTH - 4; x += step) {
+          const i = y * PROC_WIDTH + x;
+          if (personMask[i]) continue;
+
+          const idx = i * 4;
+          const r = data[idx];
+          const g = data[idx + 1];
+          const b = data[idx + 2];
+
+          // 1. 緑色・植栽判定（木々の葉の検出）
+          const isFoliage = (g > r * 1.08 && g > b * 1.12 && g > 28 && g < 210);
+          if (isFoliage) {
+            // 決定論的ハッシュで安定した位置に暖色ライトを配置
+            const hash = ((x * 73856093) ^ (y * 19349663)) >>> 0;
+            if (hash % 3 === 0) {
+              newTreeLights.push({
+                nx: x / PROC_WIDTH,
+                ny: y / PROC_HEIGHT,
+                phase: (hash % 628) / 100,
+                speed: 1.2 + (hash % 15) * 0.1,
+                size: 2.2 + (hash % 3) * 0.8
+              });
+            }
+            continue;
+          }
+
+          // 2. Sobelフィルタによる建築物の輪郭・屋根エッジ検出
+          const gx =
+            -gray[(y - 1) * PROC_WIDTH + (x - 1)] + gray[(y - 1) * PROC_WIDTH + (x + 1)] +
+            -2 * gray[y * PROC_WIDTH + (x - 1)]   + 2 * gray[y * PROC_WIDTH + (x + 1)] +
+            -gray[(y + 1) * PROC_WIDTH + (x - 1)] + gray[(y + 1) * PROC_WIDTH + (x + 1)];
+
+          const gy =
+            -gray[(y - 1) * PROC_WIDTH + (x - 1)] - 2 * gray[(y - 1) * PROC_WIDTH + x] - gray[(y - 1) * PROC_WIDTH + (x + 1)] +
+             gray[(y + 1) * PROC_WIDTH + (x - 1)] + 2 * gray[(y + 1) * PROC_WIDTH + x] + gray[(y + 1) * PROC_WIDTH + (x + 1)];
+
+          const edgeMag = Math.sqrt(gx * gx + gy * gy);
+
+          // 建物の輪郭線とみなせる強いエッジにカラフルなイルミネーション電球を配置
+          if (edgeMag > 68) {
+            const hash = ((x * 83492791) ^ (y * 297121507)) >>> 0;
+            const colorObj = HOUSE_LIGHT_COLORS[hash % HOUSE_LIGHT_COLORS.length];
+            newBuildingLights.push({
+              nx: x / PROC_WIDTH,
+              ny: y / PROC_HEIGHT,
+              color: colorObj,
+              phase: (hash % 628) / 100,
+              speed: 0.9 + (hash % 12) * 0.12 // ゆっくりと点滅する速度
+            });
+          }
+        }
+      }
+
+      buildingLights = newBuildingLights;
+      treeFoliageLights = newTreeLights;
+    }
+
+    /**
+     * 1. 上部の空を薄暗く夜空にし、たくさんの星空を描画
+     */
+    function renderNightSkyAndStars(w, h, timeSec) {
+      const horizonY = h * state.horizonRatio;
+      const skyHeight = horizonY * 1.12;
+
+      // 薄暗い夜空のグラデーションオーバーレイ（乗算＋通常ブレンド）
+      ctx.save();
+      const darkAlpha = state.skyDarkness * 0.86;
+      const nightGrad = ctx.createLinearGradient(0, 0, 0, skyHeight);
+      nightGrad.addColorStop(0, `rgba(4, 9, 28, ${darkAlpha})`);
+      nightGrad.addColorStop(0.65, `rgba(11, 22, 54, ${darkAlpha * 0.85})`);
+      nightGrad.addColorStop(1, 'rgba(15, 28, 64, 0)');
+
+      ctx.fillStyle = nightGrad;
+      ctx.fillRect(0, 0, w, skyHeight);
+
+      // たくさんの星空を描画（地平線に向かって自然にフェードアウト）
+      ctx.globalCompositeOperation = 'screen';
+      for (let i = 0; i < stars.length; i++) {
+        const s = stars[i];
+        const sx = s.x * w;
+        const sy = s.y * (horizonY * 2.05);
+        if (sy > horizonY * 0.96) continue;
+
+        const fadeByHorizon = 1 - (sy / (horizonY * 0.96));
+        const twinkle = 0.45 + 0.55 * Math.sin(timeSec * s.twinkleSpeed + s.phase);
+        const alpha = twinkle * fadeByHorizon * Math.min(1, state.skyDarkness * 1.25);
+
+        ctx.fillStyle = s.color;
+        ctx.globalAlpha = alpha;
+        ctx.beginPath();
+        ctx.arc(sx, sy, s.size, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 特に明るい星には十字の光芒を追加
+        if (s.size > 1.85 && twinkle > 0.75) {
+          ctx.strokeStyle = s.color;
+          ctx.lineWidth = 0.7;
+          ctx.beginPath();
+          ctx.moveTo(sx - s.size * 2.4, sy);
+          ctx.lineTo(sx + s.size * 2.4, sy);
+          ctx.moveTo(sx, sy - s.size * 2.4);
+          ctx.lineTo(sx, sy + s.size * 2.4);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    /**
+     * 雪が降るエフェクトの更新＆描画
+     */
+    function renderSnowfall(w, h, dt, timeSec) {
+      if (state.snowAmount <= 0) return;
+
+      const activeCount = Math.round(MAX_SNOWFLAKES * state.snowAmount);
+      ctx.save();
+      ctx.fillStyle = '#ffffff';
+
+      for (let i = 0; i < activeCount; i++) {
+        const flake = snowflakes[i];
+        flake.y += flake.speedY * dt;
+        if (flake.y > 1.03) {
+          flake.y = -0.03;
+          flake.x = Math.random();
+        }
+
+        const swayX = Math.sin(timeSec * flake.swaySpeed + flake.phase) * flake.swayAmp;
+        const fx = flake.x * w + swayX;
+        const fy = flake.y * h;
+
+        ctx.globalAlpha = flake.alpha * Math.min(1, state.snowAmount * 1.25);
+        ctx.beginPath();
+        ctx.arc(fx, fy, flake.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+
+    /**
+     * 2. 家・建物のイルミネーション縁取り（カラフルに点滅）
+     * 3. 木々の暖色イルミネーション
+     */
+    function renderDetectedIlluminations(w, h, timeSec) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      const intensity = state.illumIntensity;
+      const speedMult = state.illumSpeed;
+
+      // 建物の輪郭に沿ったカラフルイルミネーション
+      for (let i = 0; i < buildingLights.length; i++) {
+        const pt = buildingLights[i];
+        const x = pt.nx * w;
+        const y = pt.ny * h;
+
+        // 点滅スピード調整を反映したサイン波＋余韻
+        const blink = 0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(timeSec * pt.speed * speedMult + pt.phase), 1.6);
+        const alpha = Math.min(1, blink * intensity);
+        const { r, g, b } = pt.color;
+
+        // 外側の淡いグロー
+        const radius = 5.5 + blink * 4.5;
+        const grad = ctx.createRadialGradient(x, y, 0, x, y, radius);
+        grad.addColorStop(0, `rgba(255, 255, 255, ${alpha * 0.95})`);
+        grad.addColorStop(0.35, `rgba(${r}, ${g}, ${b}, ${alpha * 0.85})`);
+        grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // 木々に飾られた温かい暖色のイルミネーション
+      for (let i = 0; i < treeFoliageLights.length; i++) {
+        const pt = treeFoliageLights[i];
+        const x = pt.nx * w;
+        const y = pt.ny * h;
+
+        const glow = 0.55 + 0.45 * Math.sin(timeSec * pt.speed * speedMult + pt.phase);
+        const alpha = Math.min(1, glow * intensity);
+        const radius = pt.size * 3.2;
+
+        const grad = ctx.createRadialGradient(x, y, 0, x, y, radius);
+        grad.addColorStop(0, `rgba(255, 250, 230, ${alpha})`);
+        grad.addColorStop(0.4, `rgba(255, 190, 85, ${alpha * 0.8})`);
+        grad.addColorStop(1, 'rgba(255, 140, 30, 0)');
+
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+
+    /**
+     * 5. 道路両端に置かれた、優しく光るサンタとトナカイの置物（3D風立体イラスト描画）
+     */
+    function drawGlowingSantaFigurine(cx, baseY, scale, timeSec) {
+      ctx.save();
+      ctx.translate(cx, baseY);
+      ctx.scale(scale, scale);
+
+      const pulse = 0.85 + 0.15 * Math.sin(timeSec * 2.2 * state.illumSpeed);
+      const glowAlpha = pulse * Math.min(1.2, state.illumIntensity + 0.2);
+
+      // 優しい暖色の発光ハロー（置き型ライトの演出）
+      const halo = ctx.createRadialGradient(0, -45, 5, 0, -45, 78);
+      halo.addColorStop(0, `rgba(255, 230, 170, ${0.55 * glowAlpha})`);
+      halo.addColorStop(0.55, `rgba(255, 160, 90, ${0.24 * glowAlpha})`);
+      halo.addColorStop(1, 'rgba(255, 140, 60, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(0, -45, 78, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 地面への光だまり
+      ctx.fillStyle = `rgba(255, 225, 160, ${0.35 * glowAlpha})`;
+      ctx.beginPath();
+      ctx.ellipse(0, 2, 34, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 台座（イルミネーションベース）
+      ctx.fillStyle = '#fffbeb';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 24, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // サンタの体（光る赤いコート）
+      const coatGrad = ctx.createLinearGradient(-20, -60, 20, -5);
+      coatGrad.addColorStop(0, '#ff4d5e');
+      coatGrad.addColorStop(1, '#b91c1c');
+      ctx.fillStyle = coatGrad;
+      ctx.beginPath();
+      ctx.moveTo(-22, -4);
+      ctx.quadraticCurveTo(-24, -45, 0, -52);
+      ctx.quadraticCurveTo(24, -45, 22, -4);
+      ctx.closePath();
+      ctx.fill();
+
+      // 白いファーの縁取り＆ベルト
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-21, -9, 42, 6);
+      ctx.fillRect(-3.5, -48, 7, 40);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(-20, -28, 40, 5);
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-5, -29.5, 10, 8);
+
+      // 顔と白いおひげ
+      ctx.fillStyle = '#fed7aa';
+      ctx.beginPath();
+      ctx.arc(0, -58, 12, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(0, -53, 13, 0.1 * Math.PI, 0.9 * Math.PI);
+      ctx.fill();
+
+      // 目
+      ctx.fillStyle = '#1e293b';
+      ctx.beginPath();
+      ctx.arc(-4, -60, 1.5, 0, Math.PI * 2);
+      ctx.arc(4, -60, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // サンタ帽
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.moveTo(-13, -64);
+      ctx.quadraticCurveTo(0, -86, 17, -70);
+      ctx.lineTo(12, -63);
+      ctx.closePath();
+      ctx.fill();
+
+      // 帽子の白いファーとポンポン
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.roundRect(-14, -67, 28, 6, 3);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(18, -69, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 手に持った小さなランタン（温かく点滅）
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(22, -32, 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    function drawGlowingReindeerFigurine(cx, baseY, scale, flipX, timeSec) {
+      ctx.save();
+      ctx.translate(cx, baseY);
+      ctx.scale(scale * (flipX ? -1 : 1), scale);
+
+      const pulse = 0.85 + 0.15 * Math.sin(timeSec * 2.0 * state.illumSpeed + 1.4);
+      const glowAlpha = pulse * Math.min(1.2, state.illumIntensity + 0.2);
+
+      // 優しいシャンパンゴールドの発光ハロー
+      const halo = ctx.createRadialGradient(0, -48, 5, 0, -48, 82);
+      halo.addColorStop(0, `rgba(255, 240, 190, ${0.55 * glowAlpha})`);
+      halo.addColorStop(0.55, `rgba(251, 191, 36, ${0.22 * glowAlpha})`);
+      halo.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(0, -48, 82, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 地面への反射光
+      ctx.fillStyle = `rgba(254, 240, 175, ${0.35 * glowAlpha})`;
+      ctx.beginPath();
+      ctx.ellipse(0, 2, 38, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 4本の脚（LEDワイヤーオブジェ風の輝き）
+      ctx.strokeStyle = '#fde68a';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-16, -28); ctx.lineTo(-18, 0);
+      ctx.moveTo(-8, -28);  ctx.lineTo(-6, 0);
+      ctx.moveTo(12, -28);  ctx.lineTo(10, 0);
+      ctx.moveTo(18, -28);  ctx.lineTo(22, 0);
+      ctx.stroke();
+
+      // 胴体（温かく発光するゴールドブラウン）
+      const bodyGrad = ctx.createLinearGradient(-22, -45, 22, -22);
+      bodyGrad.addColorStop(0, '#fef3c7');
+      bodyGrad.addColorStop(0.5, '#f59e0b');
+      bodyGrad.addColorStop(1, '#b45309');
+      ctx.fillStyle = bodyGrad;
+      ctx.beginPath();
+      ctx.ellipse(0, -34, 23, 13, -0.08, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 首と頭部
+      ctx.beginPath();
+      ctx.moveTo(14, -38);
+      ctx.lineTo(22, -64);
+      ctx.lineTo(31, -60);
+      ctx.lineTo(23, -32);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.ellipse(27, -64, 11, 8, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 赤く光る鼻（ルドルフ）
+      ctx.fillStyle = '#ff2a4b';
+      ctx.beginPath();
+      ctx.arc(37, -63, 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 立派な金のツノ
+      ctx.strokeStyle = '#fef9c3';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(22, -70);
+      ctx.lineTo(17, -88);
+      ctx.moveTo(19, -79);
+      ctx.lineTo(25, -85);
+      ctx.moveTo(18, -83);
+      ctx.lineTo(12, -86);
+      ctx.stroke();
+
+      // 赤いリボンマフラー
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(13, -44);
+      ctx.lineTo(26, -40);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    /**
+     * 6. 道路の真ん中に立つ、イルミネーションと小物が飾られた大きなクリスマスツリー
+     */
+    function drawGiantCenterChristmasTree(w, h, timeSec) {
+      const horizonY = h * state.horizonRatio;
+      const baseScale = (Math.min(w, h) / 420) * state.objectScale;
+
+      // 道路の中央パース位置（ユーザー操作で微調整可能）
+      const treeX = w * 0.5 + state.treeOffsetX;
+      const treeBaseY = horizonY + (h - horizonY) * 0.62 + state.treeOffsetY;
+
+      ctx.save();
+      ctx.translate(treeX, treeBaseY);
+      ctx.scale(baseScale, baseScale);
+
+      const treeH = 270;
+      const treeW = 168;
+      const illum = state.illumIntensity;
+
+      // 1. 地面への大きなイルミネーション反射光
+      const floorGlow = ctx.createRadialGradient(0, 8, 10, 0, 8, 145);
+      floorGlow.addColorStop(0, `rgba(255, 220, 130, ${0.42 * illum})`);
+      floorGlow.addColorStop(0.5, `rgba(56, 189, 248, ${0.18 * illum})`);
+      floorGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = floorGlow;
+      ctx.beginPath();
+      ctx.ellipse(0, 8, 145, 36, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 2. ツリー背面のオーラグロー
+      const backAura = ctx.createRadialGradient(0, -treeH * 0.48, 15, 0, -treeH * 0.48, 165);
+      backAura.addColorStop(0, `rgba(253, 224, 71, ${0.26 * illum})`);
+      backAura.addColorStop(0.6, `rgba(16, 185, 129, ${0.12 * illum})`);
+      backAura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = backAura;
+      ctx.beginPath();
+      ctx.arc(0, -treeH * 0.48, 165, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 3. 幹と豪華な木製プランター台座＋足元のプレゼントボックス
+      ctx.fillStyle = '#451a03';
+      ctx.fillRect(-14, -26, 28, 28);
+
+      // 足元のプレゼント小物
+      const drawGiftBox = (gx, gy, gw, gh, boxCol, ribbonCol) => {
+        ctx.fillStyle = boxCol;
+        ctx.beginPath();
+        ctx.roundRect(gx, gy, gw, gh, 3);
+        ctx.fill();
+        ctx.fillStyle = ribbonCol;
+        ctx.fillRect(gx + gw * 0.42, gy, gw * 0.16, gh);
+        ctx.fillRect(gx, gy + gh * 0.4, gw, gh * 0.18);
+      };
+      drawGiftBox(-48, -18, 26, 22, '#dc2626', '#fbbf24');
+      drawGiftBox(-24, -13, 20, 17, '#2563eb', '#f8fafc');
+      drawGiftBox(24, -20, 28, 24, '#059669', '#f43f5e');
+      drawGiftBox(10, -12, 18, 15, '#d97706', '#fef08a');
+
+      // 4. モミの木の5段レイヤー（立体的な深緑グラデーション）
+      const tiers = 5;
+      for (let t = 0; t < tiers; t++) {
+        const ratioBottom = t / tiers;
+        const ratioTop = (t + 1.32) / tiers;
+        const yBottom = -24 - ratioBottom * (treeH - 35);
+        const yTop = -24 - Math.min(1, ratioTop) * (treeH - 35);
+        const halfWBottom = (treeW * 0.52) * (1 - ratioBottom * 0.78);
+        const halfWTop = (treeW * 0.52) * Math.max(0, 1 - ratioTop * 0.85);
+
+        const foliageGrad = ctx.createLinearGradient(-halfWBottom, yTop, halfWBottom, yBottom);
+        foliageGrad.addColorStop(0, '#064e3b');
+        foliageGrad.addColorStop(0.45, '#047857');
+        foliageGrad.addColorStop(1, '#022c22');
+
+        ctx.fillStyle = foliageGrad;
+        ctx.beginPath();
+        ctx.moveTo(0, yTop);
+        ctx.lineTo(-halfWBottom, yBottom);
+        // 枝先のギザギザ感
+        const scallops = 6;
+        for (let s = 1; s <= scallops; s++) {
+          const sx = -halfWBottom + (halfWBottom * 2 * s) / scallops;
+          const sy = yBottom + (s % 2 === 0 ? 0 : 7);
+          ctx.lineTo(sx, sy);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // 5. 螺旋状のイルミネーションガーランド（光の帯）
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      const garlandTurns = 4.2;
+      const steps = 95;
+      for (let i = 0; i < steps; i++) {
+        const p = i / steps;
+        const y = -32 - p * (treeH - 52);
+        const maxR = (treeW * 0.47) * (1 - p * 0.86);
+        const angle = p * Math.PI * 2 * garlandTurns;
+        const x = Math.sin(angle) * maxR;
+
+        // 前面側にある電球のみ強く描画
+        if (Math.cos(angle) > -0.25) {
+          const col = HOUSE_LIGHT_COLORS[i % HOUSE_LIGHT_COLORS.length];
+          const twinkle = 0.45 + 0.55 * Math.sin(timeSec * 3.0 * state.illumSpeed + i * 0.6);
+          const alpha = twinkle * Math.min(1.2, illum);
+          const rGlow = 7 + twinkle * 4;
+
+          const bulbGrad = ctx.createRadialGradient(x, y, 0, x, y, rGlow);
+          bulbGrad.addColorStop(0, `rgba(255, 255, 255, ${alpha})`);
+          bulbGrad.addColorStop(0.38, `rgba(${col.r}, ${col.g}, ${col.b}, ${alpha * 0.9})`);
+          bulbGrad.addColorStop(1, `rgba(${col.r}, ${col.g}, ${col.b}, 0)`);
+
+          ctx.fillStyle = bulbGrad;
+          ctx.beginPath();
+          ctx.arc(x, y, rGlow, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+
+      // 6. クリスマスオーナメント小物（ボール・キャンディケイン・ベル・リボン）
+      const ornaments = [
+        { x: -38, y: -55, type: 'ball', c: '#ef4444', r: 7 },
+        { x: 34,  y: -62, type: 'ball', c: '#fbbf24', r: 7.5 },
+        { x: -12, y: -80, type: 'cane', c: '#ffffff', r: 8 },
+        { x: 22,  y: -102, type: 'ball', c: '#38bdf8', r: 6.5 },
+        { x: -30, y: -115, type: 'ribbon', c: '#f43f5e', r: 7 },
+        { x: 8,   y: -135, type: 'ball', c: '#fbbf24', r: 7 },
+        { x: -20, y: -158, type: 'ball', c: '#ef4444', r: 6 },
+        { x: 18,  y: -175, type: 'cane', c: '#ffffff', r: 7 },
+        { x: -8,  y: -200, type: 'ball', c: '#f59e0b', r: 5.5 },
+        { x: 9,   y: -222, type: 'ribbon', c: '#ef4444', r: 5.5 }
+      ];
+
+      ornaments.forEach(orn => {
+        if (orn.type === 'ball') {
+          const bGrad = ctx.createRadialGradient(orn.x - 2, orn.y - 2, 1, orn.x, orn.y, orn.r);
+          bGrad.addColorStop(0, '#ffffff');
+          bGrad.addColorStop(0.35, orn.c);
+          bGrad.addColorStop(1, '#1e1b4b');
+          ctx.fillStyle = bGrad;
+          ctx.beginPath();
+          ctx.arc(orn.x, orn.y, orn.r, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (orn.type === 'cane') {
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 3.5;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(orn.x, orn.y + 7);
+          ctx.lineTo(orn.x, orn.y - 3);
+          ctx.arc(orn.x + 3.5, orn.y - 3, 3.5, Math.PI, 0, false);
+          ctx.stroke();
+
+          ctx.strokeStyle = '#ef4444';
+          ctx.lineWidth = 3.5;
+          ctx.setLineDash([3, 3]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else if (orn.type === 'ribbon') {
+          ctx.fillStyle = orn.c;
+          ctx.beginPath();
+          ctx.moveTo(orn.x, orn.y);
+          ctx.lineTo(orn.x - 7, orn.y - 4);
+          ctx.lineTo(orn.x - 7, orn.y + 4);
+          ctx.closePath();
+          ctx.moveTo(orn.x, orn.y);
+          ctx.lineTo(orn.x + 7, orn.y - 4);
+          ctx.lineTo(orn.x + 7, orn.y + 4);
+          ctx.closePath();
+          ctx.fill();
+        }
+      });
+
+      // 7. ツリー頂上の輝くベツレヘムの星（トップスター）
+      const starY = -treeH + 6;
+      const starPulse = 0.85 + 0.15 * Math.sin(timeSec * 3.5 * state.illumSpeed);
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      const starHalo = ctx.createRadialGradient(0, starY, 2, 0, starY, 48 * starPulse);
+      starHalo.addColorStop(0, 'rgba(255, 255, 255, 1)');
+      starHalo.addColorStop(0.35, `rgba(253, 224, 71, ${0.85 * illum})`);
+      starHalo.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = starHalo;
+      ctx.beginPath();
+      ctx.arc(0, starY, 48 * starPulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // 星形ポリゴン描画
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      const spikes = 5;
+      const outerR = 16;
+      const innerR = 7;
+      for (let i = 0; i < spikes * 2; i++) {
+        const r = i % 2 === 0 ? outerR : innerR;
+        const a = (i * Math.PI) / spikes - Math.PI / 2;
+        const sx = Math.cos(a) * r;
+        const sy = starY + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    /**
+     * 道路両端にサンタとトナカイの置物を遠近配置して描画
+     */
+    function renderRoadsideFigurines(w, h, timeSec) {
+      const horizonY = h * state.horizonRatio;
+      const roadH = h - horizonY;
+      const userScale = (Math.min(w, h) / 420) * state.objectScale;
+
+      // 奥から手前へ向かってパース配置（Zソート順）
+      const props = [
+        // 奥側（小さめ）
+        { type: 'reindeer', nx: 0.30, v: 0.28, flip: false },
+        { type: 'santa',    nx: 0.70, v: 0.28, flip: false },
+        // 中間
+        { type: 'santa',    nx: 0.21, v: 0.50, flip: false },
+        { type: 'reindeer', nx: 0.79, v: 0.50, flip: true  },
+        // 手前側（大きめ）
+        { type: 'reindeer', nx: 0.13, v: 0.76, flip: false },
+        { type: 'santa',    nx: 0.87, v: 0.76, flip: false }
+      ];
+
+      props.forEach(p => {
+        const py = horizonY + roadH * p.v;
+        const px = w * p.nx;
+        const perspScale = (0.42 + p.v * 0.78) * userScale;
+
+        if (p.type === 'santa') {
+          drawGlowingSantaFigurine(px, py, perspScale, timeSec);
+        } else {
+          drawGlowingReindeerFigurine(px, py, perspScale, p.flip, timeSec);
+        }
+      });
+    }
+
+    /**
+     * カメラ映像をアスペクト比維持（cover）でキャンバスに描画
+     */
+    function drawVideoCover(videoEl, w, h) {
+      const vw = videoEl.videoWidth;
+      const vh = videoEl.videoHeight;
+      if (!vw || !vh) return false;
+
+      const canvasRatio = w / h;
+      const videoRatio = vw / vh;
+      let drawW, drawH, offsetX, offsetY;
+
+      if (canvasRatio > videoRatio) {
+        drawW = w;
+        drawH = w / videoRatio;
+        offsetX = 0;
+        offsetY = (h - drawH) * 0.5;
+      } else {
+        drawH = h;
+        drawW = h * videoRatio;
+        offsetX = (w - drawW) * 0.5;
+        offsetY = 0;
+      }
+
+      ctx.drawImage(videoEl, offsetX, offsetY, drawW, drawH);
+      return true;
+    }
+
+    /**
+     * メインレンダリングループ
+     */
+    let lastFrameTime = performance.now();
+    function animate(now) {
+      const dt = Math.min((now - lastFrameTime) / 1000, 0.1);
+      lastFrameTime = now;
+      const timeSec = now / 1000;
+
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Step 1: 背景映像（カメラ映像 または デモ街並み）を描画
+      let hasVideoFrame = false;
+      if (state.useCamera && video.readyState >= 2) {
+        hasVideoFrame = drawVideoCover(video, w, h);
+      }
+      if (!hasVideoFrame) {
+        drawDemoStreetBackground(w, h);
+      }
+
+      // Step 2: 現在の背景フレームから建物エッジと木々の緑をリアルタイム解析
+      analyzeSceneFeatures(now);
+
+      // Step 3: 上部の空を薄暗く夜空化し、星空を浮かべる
+      renderNightSkyAndStars(w, h, timeSec);
+
+      // Step 4: 建物のカラフル点滅イルミネーション＆木々の暖色イルミネーションを重ねる
+      renderDetectedIlluminations(w, h, timeSec);
+
+      if (state.showObjects) {
+        // Step 5: 道路両端のサンタとトナカイの輝く置物を配置
+        renderRoadsideFigurines(w, h, timeSec);
+
+        // Step 6: 道路中央の大きなクリスマスツリーを描画
+        drawGiantCenterChristmasTree(w, h, timeSec);
+      }
+
+      // Step 7: 雪が降るエフェクトを描画
+      renderSnowfall(w, h, dt, timeSec);
+
+      requestAnimationFrame(animate);
+    }
+
+    /**
+     * タッチ＆マウスドラッグでツリー位置と地平線高さを直感的に調整
+     */
+    let isDragging = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let initialTreeX = 0;
+    let initialTreeY = 0;
+
+    canvas.addEventListener('pointerdown', (e) => {
+      if (!state.showObjects) return;
+      isDragging = true;
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+      initialTreeX = state.treeOffsetX;
+      initialTreeY = state.treeOffsetY;
+      document.getElementById('gesture-hint').classList.add('opacity-0');
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!isDragging) return;
+      const dx = e.clientX - dragStartX;
+      const dy = e.clientY - dragStartY;
+      state.treeOffsetX = initialTreeX + dx;
+      state.treeOffsetY = Math.max(-window.innerHeight * 0.25, Math.min(window.innerHeight * 0.25, initialTreeY + dy));
+    });
+
+    window.addEventListener('pointerup', () => {
+      isDragging = false;
+    });
+
+    // スライダー連動イベント
+    sliderIllum.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      state.illumIntensity = val / 100;
+      document.getElementById('val-illum').textContent = `${val}%`;
+    });
+
+    sliderSpeed.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      state.illumSpeed = val / 100;
+      document.getElementById('val-speed').textContent = `${(val / 100).toFixed(1)}x`;
+    });
+
+    sliderScale.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      state.objectScale = val / 100;
+      document.getElementById('val-scale').textContent = `${val}%`;
+    });
+
+    sliderSky.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      state.skyDarkness = val / 100;
+      document.getElementById('val-sky').textContent = `${val}%`;
+    });
+
+    sliderSnow.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      state.snowAmount = val / 100;
+      document.getElementById('val-snow').textContent = `${val}%`;
+    });
+
+    toggleObjectsBtn.addEventListener('click', () => {
+      state.showObjects = !state.showObjects;
+      if (state.showObjects) {
+        toggleObjectsBtn.textContent = '🎄 ツリー・置物: ON';
+        toggleObjectsBtn.classList.remove('bg-white/10', 'border-white/20', 'text-slate-300');
+        toggleObjectsBtn.classList.add('bg-amber-400/20', 'border-amber-300/40', 'text-amber-200');
+        showToast('ツリーと置物を表示しました');
+      } else {
+        isDragging = false;
+        toggleObjectsBtn.textContent = '🎄 ツリー・置物: OFF';
+        toggleObjectsBtn.classList.remove('bg-amber-400/20', 'border-amber-300/40', 'text-amber-200');
+        toggleObjectsBtn.classList.add('bg-white/10', 'border-white/20', 'text-slate-300');
+        showToast('ツリーと置物を非表示にしました');
+      }
+    });
+
+    resetPosBtn.addEventListener('click', () => {
+      state.treeOffsetX = 0;
+      state.treeOffsetY = 0;
+      showToast('ツリーの位置を中央に戻しました');
+    });
+
+    togglePanelBtn.addEventListener('click', () => {
+      state.panelOpen = !state.panelOpen;
+      if (state.panelOpen) {
+        controlPanel.classList.remove('hidden');
+      } else {
+        controlPanel.classList.add('hidden');
+      }
+    });
+
+    /**
+     * シャッター撮影機能（AR合成済みキャンバスを画像化）
+     */
+    shutterBtn.addEventListener('click', () => {
+      // フラッシュ演出
+      flashOverlay.classList.remove('shutter-flash');
+      void flashOverlay.offsetWidth;
+      flashOverlay.classList.add('shutter-flash');
+
+      try {
+        const dataUrl = canvas.toDataURL('image/png');
+        capturedImg.src = dataUrl;
+        downloadLink.href = dataUrl;
+        photoModal.classList.remove('hidden');
+      } catch (err) {
+        console.error('Capture failed:', err);
+        showToast('画像のキャプチャに失敗しました');
+      }
+    });
+
+    closeModalBtn.addEventListener('click', () => photoModal.classList.add('hidden'));
+    retakeBtn.addEventListener('click', () => photoModal.classList.add('hidden'));
+
+    // window.onload でアニメーション開始
+    window.onload = function () {
+      requestAnimationFrame(animate);
+    };
+  </script>
+</body>
+</html>
